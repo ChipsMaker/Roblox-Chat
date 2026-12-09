@@ -89,6 +89,7 @@ def _get_release_asset_response(url, *, timeout=(5, 30), max_redirects=5):
             raise ValueError("Заблокировано перенаправление на недоверенный домен")
     raise ValueError("Не удалось получить файл GitHub Release")
 
+
 class DownloadWindow(QWidget):
     progress_signal = pyqtSignal(int, str)
     finished_signal = pyqtSignal(str)
@@ -283,9 +284,11 @@ class DownloadWindow(QWidget):
     def _finalize(self, new_exe):
         import tempfile, shutil, traceback
         log_file = os.path.join(tempfile.gettempdir(), "updater_debug.log")
+
         def log(msg):
             with open(log_file, "a", encoding="utf-8") as f:
                 f.write(f"{time.time()} - {msg}\n")
+
         log("=== _finalize START ===")
 
         self._last_status_source = "Перезапуск приложения..."
@@ -324,7 +327,7 @@ class DownloadWindow(QWidget):
                 shutil.move(new, current)
                 log("move new->current OK")
             except Exception as e2:
-                log(f"move new error: {safe_error_text(e2)}")
+                log(f"move error: {safe_error_text(e2)}")
                 try:
                     os.rename(old, current)
                     log("rollback OK")
@@ -334,7 +337,6 @@ class DownloadWindow(QWidget):
                 return
 
         log("Files renamed successfully")
-
 
         clean_env = {}
         allowed_keys = [
@@ -352,20 +354,30 @@ class DownloadWindow(QWidget):
                 del clean_env[key]
         log(f"Clean environment created with keys: {list(clean_env.keys())}")
 
-        bat_path = os.path.join(temp_dir, "run_update.bat")
+        bat_fd, bat_path = tempfile.mkstemp(
+            prefix="RobloxChat-update-",
+            suffix=".bat",
+        )
+        os.close(bat_fd)
+
         try:
             with open(bat_path, "w", encoding="utf-8") as f:
-                f.write(f'''@echo off
-        timeout /t 2 /nobreak > nul
-        start "" "{current}"
-        timeout /t 3 /nobreak > nul
-        del "{old}" 2> nul
-        del "%~f0"
-        ''')
+                f.write(
+                    "@echo off\n"
+                    "timeout /t 2 /nobreak > nul\n"
+                    f'start "" "{current}"\n'
+                    "timeout /t 3 /nobreak > nul\n"
+                    f'del "{old}" 2> nul\n'
+                    'del "%~f0"\n'
+                )
             log(f"Bat script written to {bat_path}")
         except Exception as e:
             log(f"Failed to write bat script: {safe_error_text(e)}")
-            self._show_error(f"Не удалось создать bat-скрипт: {safe_error_text(e)}")
+            try:
+                os.remove(bat_path)
+            except OSError:
+                pass
+            self._show_error(f"Не удалось создать скрипт перезапуска: {safe_error_text(e)}")
             return
 
         log("Launching bat script with clean environment")
@@ -380,7 +392,11 @@ class DownloadWindow(QWidget):
         except Exception as e:
             log(f"Exception launching bat: {safe_error_text(e)}")
             log(traceback.format_exc())
-            self._show_error(f"Не удалось запустить скрипт: {safe_error_text(e)}")
+            try:
+                os.remove(bat_path)
+            except OSError:
+                pass
+            self._show_error(f"Не удалось запустить скрипт перезапуска: {safe_error_text(e)}")
             return
 
         log("Exiting old app")
